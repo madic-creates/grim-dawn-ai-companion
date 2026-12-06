@@ -249,12 +249,35 @@ const TEMPLATES: Readonly<Record<string, string>> = {
   skillManaCost: '{u} Energy per cast',
   onHitActivationChance: '{u}% chance to trigger on hit',
   lifeMonitorPercent: 'triggers below {u}% Health',
-  petBonusName: 'grants a pet bonus (pet stats are out of scope for this tool)',
   // Flags
   untradeable: 'untradeable',
   dualWieldOnly: 'requires dual-wielded melee weapons',
   dualRangedOnly: 'requires dual-wielded ranged weapons',
 };
+
+/**
+ * `petBonusName` points at a stat block the engine applies to **every pet** —
+ * `+36% Total Damage` there is the pets' damage, not the character's. It is
+ * rendered inline with its numbers, read the same way as the record carrying
+ * it (a skill's pet bonus is a per-rank table like the skill itself).
+ */
+function petBonusLine(
+  stats: Record<string, StatValue>,
+  read: (v: StatValue) => number,
+  ctx: StatContext,
+  add: (bucket: Bucket, text: string) => void,
+  claim: (...fields: string[]) => void,
+): void {
+  const target = stats['petBonusName'];
+  if (typeof target !== 'string') return;
+  claim('petBonusName');
+  const bonus = ctx.db.getSkill(target);
+  const lines = bonus ? formatStats(bonus.stats, { ...ctx, read }) : [];
+  add(
+    Bucket.Skills,
+    lines.length ? `Bonus to All Pets: ${lines.join('; ')}` : 'grants a pet bonus (record not indexed)',
+  );
+}
 
 /** Where a rendered line belongs, so the output reads in a stable order. */
 const enum Bucket {
@@ -380,6 +403,7 @@ export function formatStats(stats: Record<string, StatValue>, ctx: StatContext):
     return raw === undefined ? undefined : read(raw);
   };
 
+  petBonusLine(stats, read, ctx, add, claim);
   damageLines(stats, read, add, claim, value);
   conversionLines(stats, read, add, claim);
   skillLines(stats, read, ctx, add, claim);

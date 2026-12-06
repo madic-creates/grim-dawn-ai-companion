@@ -1075,9 +1075,43 @@ function buildProfile(out: Writer, ctx: RenderContext, trim: Trim): void {
     for (const attached of attachments.get(rank.record) ?? []) out.line(`  - ${attached}`);
   }
 
+  petSection(out, ctx);
   devotionSection(out, ctx);
   damageSection(out, ctx);
   skillRankTables(out, ctx);
+}
+
+/**
+ * Pets take none of the character's damage modifiers, attributes or weapon
+ * damage. What gear does for them is the `Bonus to All Pets` block and `+N` to
+ * the summon skills; this section states both, so a pet build is not advised
+ * as if it were the pistol it happens to hold.
+ */
+function petSection(out: Writer, ctx: RenderContext): void {
+  const pets = ctx.aggregate.pets;
+  if (!pets.summons.length && !pets.rows.length) return;
+  out.line();
+  out.h(3, 'Pets');
+  if (pets.summons.length) {
+    out.line(
+      `**Pet build.** Invested summons: ${pets.summons.map((p) => `**${p.name}** rank ${p.rank}`).join(', ')}. ` +
+        'Pets do not use the character\'s `+% damage`, attributes or weapon. Gear is judged first by its **Bonus to All Pets** line and by `+N to` a summon skill or its modifiers (each rank raises the pet\'s own health and damage), then by the character\'s survivability and energy. ' +
+        'Pet health and damage per rank are not modelled (the per-pet records are not in the database); compare the bonus totals below instead.',
+    );
+    out.line();
+  }
+  if (!pets.rows.length) {
+    out.line('**Bonus to All Pets:** none from gear, skills or devotion yet.');
+    return;
+  }
+  const fmt = (stats: Record<string, number | string>): string =>
+    formatStats(stats, { db: ctx.db }).join('; ') || '·';
+  out.table(
+    ['source', 'band', 'bonus to all pets'],
+    pets.rows.map((r) => [`${r.slot}: ${r.label}${r.note ? ` (${r.note})` : ''}`, r.band, fmt(r.stats)]),
+  );
+  out.line();
+  out.line(`**Bonus to All Pets, total:** ${fmt(pets.totals)}`);
 }
 
 function skillStatLine(skill: DbSkill, rank: number, ctx: RenderContext): string {
@@ -1271,6 +1305,12 @@ function damageSection(out: Writer, ctx: RenderContext): void {
     const focusLabel = (e: (typeof d.ranked)[number]): string => `${e.label} Damage (${signed(e.percent)}% modifiers)`;
     const secondaries = d.ranked.slice(1).filter((e) => e.percent > 0 && e.percent >= top.percent * 0.4);
     const minor = d.ranked.slice(1).find((e) => e.percent > 0 && e.percent < top.percent * 0.4);
+    if (ctx.aggregate.pets.summons.length) {
+      out.line(
+        '**This is a pet build (see "Pets" in §4).** The focus below describes only the character\'s own attacks, which are a side line here: do not judge candidates mainly by it.',
+      );
+      out.line();
+    }
     out.line(
       `**Build focus: ${[top, ...secondaries].map(focusLabel).join(' + ')}** — the post-conversion path every candidate's damage stats are judged against, weighted by these magnitudes.${
         minor
@@ -2122,6 +2162,10 @@ function projectionLines(ctx: RenderContext, candidate: Candidate, target: SlotP
     }
   }
   for (const r of p.skillRanks) parts.push(`${r.skill} rank ${r.before} → ${r.after}`);
+  if (p.pets?.length) {
+    const moved = p.pets.flatMap((pet) => formatStats({ [pet.field]: pet.after - pet.before }, { db: ctx.db }));
+    if (moved.length) parts.push(`Bonus to All Pets ${moved.join(', ')}`);
+  }
   // A set bonus starts at two pieces, so 1 → 0 moves nothing worth a clause.
   for (const s of target.setPieces) {
     if (s.before >= 2 || s.after >= 2) parts.push(`${s.set} set ${s.before} → ${s.after} pieces`);

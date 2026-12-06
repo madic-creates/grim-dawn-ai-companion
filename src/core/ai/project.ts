@@ -437,6 +437,14 @@ function diff(
     }
   }
 
+  // Bonus to All Pets, by field: what a pet build's gear is judged by.
+  const pets: NonNullable<PlanProjection['pets']> = [];
+  for (const field of new Set([...Object.keys(before.pets.totals), ...Object.keys(after.pets.totals)])) {
+    const b = round(before.pets.totals[field] ?? 0);
+    const a = round(after.pets.totals[field] ?? 0);
+    if (a !== b) pets.push({ field, before: b, after: a });
+  }
+
   // The defence and attribute block, straight off the two aggregates — what
   // both live A/B models were hand-computing in prose notes. Same "contributions
   // only" boundary as §3: the engine's OA/DA/health base stays unmodelled.
@@ -478,6 +486,7 @@ function diff(
     payload: pair(before.damage.payloadIndex, after.damage.payloadIndex),
     defense,
     skillRanks,
+    ...(pets.length ? { pets } : {}),
     skipped,
     notes,
   };

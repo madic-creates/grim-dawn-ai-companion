@@ -1605,3 +1605,54 @@ describe.skipIf(!haveGameInstall() || !haveSaves())(
     });
   },
 );
+
+describe('pet bonuses', () => {
+  const AMULET = 'records/items/test/pet_amulet.dbr';
+  const AMULET_BONUS = 'records/skills/itemskills/pets/item_petbonus_test.dbr';
+  const SUMMON = 'records/skills/playerclass03/summon_hellhound1.dbr';
+  const BONDS = 'records/skills/playerclass03/bondsofbysmiel1.dbr';
+  const BONDS_BONUS = 'records/skills/playerclass03/bondsofbysmiel1_petbonus.dbr';
+  const db = stubDb({
+    items: {
+      [AMULET]: item(AMULET, {
+        slot: 'ArmorJewelry_Amulet',
+        stats: { offensiveFireModifier: 12, petBonusName: AMULET_BONUS },
+      }),
+    },
+    skills: {
+      [AMULET_BONUS]: skill(AMULET_BONUS, { class: '', stats: { offensiveTotalDamageModifier: 10, characterLifeModifier: 5 } }),
+      [SUMMON]: skill(SUMMON, { class: 'Skill_TargetedSpawnPet', name: 'Summon Hellhound', stats: {} }),
+      [BONDS]: skill(BONDS, {
+        class: 'Skill_BuffSelfToggled',
+        name: "Bysmiel's Bonds",
+        stats: { characterManaLimitReserve: [75, 80, 85], petBonusName: BONDS_BONUS },
+      }),
+      [BONDS_BONUS]: skill(BONDS_BONUS, { class: '', stats: { characterLifeModifier: [9, 15, 21] } }),
+    },
+  });
+  const equipment: (EquippedItem | null)[] = Array.from({ length: 12 }, () => null);
+  equipment[1] = instance({ baseName: AMULET });
+  const aggregate = aggregateCharacter(
+    save({ equipment, skills: [characterSkill(SUMMON, 4), characterSkill(BONDS, 2)] }),
+    db,
+  );
+
+  it('lists invested summons with their rank', () => {
+    expect(aggregate.pets.summons).toEqual([
+      { name: 'Summon Hellhound', record: SUMMON, rank: 4, invested: 4 },
+    ]);
+  });
+
+  it('reads gear pet bonuses as scalars and skill pet bonuses at the skill rank', () => {
+    const labels = aggregate.pets.rows.map((r) => [r.label, r.stats]);
+    expect(labels).toContainEqual([AMULET, { offensiveTotalDamageModifier: 10, characterLifeModifier: 5 }]);
+    expect(labels).toContainEqual(["Bysmiel's Bonds", { characterLifeModifier: 15 }]);
+    expect(aggregate.pets.totals).toEqual({ offensiveTotalDamageModifier: 10, characterLifeModifier: 20 });
+  });
+
+  it('keeps pet bonuses out of the character’s own damage', () => {
+    // +10% Total Damage on the pet bonus is the pets' — the character's own
+    // total damage modifier must not move.
+    expect(aggregate.damage.totalDamagePercent).toBe(0);
+  });
+});

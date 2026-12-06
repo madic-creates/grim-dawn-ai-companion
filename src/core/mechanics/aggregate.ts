@@ -434,6 +434,26 @@ export interface CharacterAggregate {
   equippedRequirements: { slot: string; item: string; check: RequirementCheck }[];
   /** Everything left out of the numbers above, stated rather than implied. */
   exclusions: string[];
+  /** Invested summons and every bonus the engine applies to all pets. */
+  pets: PetSummary;
+}
+
+/** One source of a bonus applied to **every pet** (`petBonusName`). */
+export interface PetBonusRow {
+  slot: string;
+  label: string;
+  band: Band;
+  note?: string;
+  /** The bonus record's stats, already read at the source's rank or piece count. */
+  stats: Record<string, number | string>;
+}
+
+export interface PetSummary {
+  /** Invested summon skills (`*SpawnPet*`), highest rank first. */
+  summons: { name: string; record: string; rank: number; invested: number }[];
+  rows: PetBonusRow[];
+  /** Numeric fields summed over every row, permanent and maintainable alike. */
+  totals: Record<string, number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,7 +1021,95 @@ export function aggregateCharacter(
     requirementReductions: reductions,
     equippedRequirements,
     exclusions: exclusionList(excludedReasons),
+    pets: petSummary(save, slots, gear, ranks, db),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Pets
+// ---------------------------------------------------------------------------
+
+const SUMMON_CLASS = /SpawnPet/;
+
+/**
+ * Pets do not scale with the character's damage modifiers or attributes; what
+ * they get is every `petBonusName` stat block on gear, sets, invested skills
+ * (Bysmiel's Bonds and its modifier, a toggle's pet half), devotion stars and
+ * item-granted skills. Their own per-rank stats live in the `pets/` records,
+ * which stay out of the database, so this is the bonus side only.
+ */
+function petSummary(
+  save: CharacterSave,
+  slots: EquippedSlot[],
+  gear: Contribution[],
+  ranks: Map<string, EffectiveRank>,
+  db: GameDb,
+): PetSummary {
+  const rows: PetBonusRow[] = [];
+  const add = (
+    slot: string,
+    label: string,
+    band: Band,
+    holder: Record<string, StatValue>,
+    resolve: (value: StatValue) => number,
+    note?: string,
+  ): void => {
+    const target = holder['petBonusName'];
+    if (typeof target !== 'string') return;
+    const bonus = db.getSkill(target);
+    if (!bonus) return;
+    const stats: Record<string, number | string> = {};
+    for (const [field, value] of Object.entries(bonus.stats)) {
+      if (typeof value === 'string') stats[field] = value;
+      else {
+        const v = resolve(value);
+        if (v) stats[field] = v;
+      }
+    }
+    if (Object.keys(stats).length) rows.push({ slot, label, band, stats, ...(note ? { note } : {}) });
+  };
+
+  for (const c of gear) add(c.slot, c.label, 'permanent', c.stats, c.resolve, c.note);
+
+  const summons: PetSummary['summons'] = [];
+  for (const entry of save.skills) {
+    if (entry.level < 1) continue;
+    const skill = db.getSkill(entry.record);
+    if (!skill) continue;
+    const rank = ranks.get(entry.record)?.effective ?? entry.level;
+    const name = skillLabel(skill, db);
+    if (SUMMON_CLASS.test(skill.class)) summons.push({ name, record: entry.record, rank, invested: entry.level });
+    const { band } = classify(skill, db);
+    if (band !== 'permanent' && band !== 'maintainable') continue;
+    const buff = statRecord(skill, db);
+    const holder = skill.stats['petBonusName'] ? skill.stats : buff.stats;
+    add('Skill', name, band, holder, atRank(rank), `rank ${rank}`);
+  }
+
+  for (const entry of allocatedDevotions(save)) {
+    const skill = db.getSkill(entry.record);
+    if (!skill || classify(skill, db).band !== 'permanent') continue;
+    add('Devotion', skillLabel(skill, db), 'permanent', statRecord(skill, db).stats, atRank(1));
+  }
+
+  for (const g of grantedSkillRefs(slots, db)) {
+    const skill = db.getSkill(g.record);
+    if (!skill) continue;
+    const { band } = classify(skill, db);
+    if (band !== 'permanent' && band !== 'maintainable') continue;
+    const holder = skill.stats['petBonusName'] ? skill.stats : statRecord(skill, db).stats;
+    add(g.slot, `${g.name} (granted by ${g.part})`, band, holder, atRank(g.rank));
+  }
+
+  const totals: Record<string, number> = {};
+  for (const row of rows) {
+    for (const [field, value] of Object.entries(row.stats)) {
+      if (typeof value !== 'number' || /^conversion/.test(field)) continue;
+      totals[field] = (totals[field] ?? 0) + value;
+    }
+  }
+  summons.sort((a, b) => b.rank - a.rank);
+  return { summons, rows, totals };
 }
 
 /**

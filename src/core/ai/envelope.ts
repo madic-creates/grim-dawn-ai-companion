@@ -158,6 +158,8 @@ export const planProjectionSchema = z.object({
     .optional(),
   /** Only the ranks that moved: `Blade Arc 16 → 18`. */
   skillRanks: z.object({ skill: z.string(), before: z.number(), after: z.number() }).array(),
+  /** Only the Bonus to All Pets fields that moved, by stat field (`offensiveTotalDamageModifier`). */
+  pets: z.object({ field: z.string(), before: z.number(), after: z.number() }).array().optional(),
   /** Verdicts the projection could not apply — the degrade path, said out loud. */
   skipped: z.object({ slot: z.string(), verdict: z.string(), reason: z.string() }).array(),
   notes: z.string().array(),

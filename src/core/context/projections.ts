@@ -279,6 +279,7 @@ function trackedPairs(p: PlanProjection): { before: number; after: number }[] {
     if (d.sustain) pairs.push(d.sustain);
   }
   for (const r of p.skillRanks) pairs.push({ before: r.before, after: r.after });
+  for (const pet of p.pets ?? []) pairs.push({ before: pet.before, after: pet.after });
   return pairs;
 }
 
